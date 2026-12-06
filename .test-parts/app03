@@ -1,0 +1,83 @@
+n-primary" type="submit" disabled={storageReadError}>Salvar abastecimento</button>
+              </form>
+            </section>
+
+            <section className="panel" aria-labelledby="history-heading">
+              <div className="section-heading">
+                <span className="section-icon" aria-hidden="true">📜</span>
+                <div>
+                  <p className="eyebrow">REGISTROS</p>
+                  <h2 id="history-heading">Histórico de consumo</h2>
+                </div>
+              </div>
+
+              {history.length === 0 ? (
+                <div className="empty-state">
+                  <span aria-hidden="true">⛽</span>
+                  <p>Nenhum abastecimento registrado ainda.</p>
+                  <small>Seu consumo médio aparecerá aqui após o primeiro registro.</small>
+                </div>
+              ) : (
+                <ul className="history-list">
+                  {history.map((record) => (
+                    <li className="history-item" key={record.id}>
+                      <div>
+                        <strong>{Number(record.average).toFixed(2).replace('.', ',')} km/L</strong>
+                        <span>{record.date} · hodômetro {formatKm(record.kmTotal)} km</span>
+                      </div>
+                      <div className="history-values">
+                        <span>{formatKm(record.tripKm)} km</span>
+                        <span>{formatKm(record.liters)} L</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+
+          <section className="panel maintenance-panel" aria-labelledby="maintenance-heading">
+            <div className="section-heading">
+              <span className="section-icon" aria-hidden="true">🔧</span>
+              <div>
+                <p className="eyebrow">PREVENÇÃO</p>
+                <h2 id="maintenance-heading">Status de manutenção</h2>
+              </div>
+            </div>
+
+            <p className="panel-intro">
+              Registre a quilometragem da última troca para calcular corretamente a próxima.
+            </p>
+
+            <div className="maintenance-list">
+              {maintenanceItems.map(({ name, interval }) => {
+                const lastServiceKm = lastMaintenance[name];
+                const status = maintenanceStatus(currentKm, lastServiceKm, interval);
+                const draft = maintenanceDrafts[name] ?? (lastServiceKm === undefined ? '' : String(lastServiceKm));
+
+                return (
+                  <article className={`maintenance-card status-${status.type}`} key={name}>
+                    <div className="maintenance-card-top">
+                      <div>
+                        <h3>{name}</h3>
+                        <span className="interval-label">Intervalo configurado: {formatKm(interval)} km</span>
+                      </div>
+                      <span className="status-pill">{status.label}</span>
+                    </div>
+                    <p className="maintenance-detail">{status.detail}</p>
+                    <form className="maintenance-form" onSubmit={(event) => handleSaveMaintenance(event, name)}>
+                      <label className="field">
+                        <span>Última manutenção aos (km)</span>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min="0"
+                          max={currentKm}
+                          step="1"
+                          value={draft}
+                          onChange={(event) => setMaintenanceDrafts((previous) => ({ ...previous, [name]: event.target.value }))}
+                          placeholder={currentKm > 0 ? `Até ${formatKm(currentKm)} km` : 'Registre o hodômetro primeiro'}
+                        />
+                      </label>
+                      <div className="maintenance-actions">
+                        <button className="button b
