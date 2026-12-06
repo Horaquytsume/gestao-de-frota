@@ -1,0 +1,84 @@
+import { useEffect, useState } from 'react';
+import { readSnapshot, transact, SNAPSHOT_KEY, LEGACY_KEYS, validateSnapshot } from './storage.js';
+import './styles.css';
+import { calculateAverage, maintenanceStatus as getMaintenanceStatus } from './logic.js';
+
+const maintenanceItems = [
+  { name: 'Óleo do motor', interval: 10_000 },
+  { name: 'Bucha do trambulador', interval: 40_000 },
+  { name: 'Correia de acessórios', interval: 60_000 },
+  { name: 'Bomba d’água', interval: 80_000 },
+  { name: 'Bieletas da suspensão', interval: 50_000 },
+];
+
+function maintenanceStatus(currentKm, lastServiceKm, interval) {
+  if (lastServiceKm === undefined) {
+    return { type: 'unknown', label: 'Informe a última troca', detail: 'Cadastre a quilometragem da última manutenção.' };
+  }
+  try {
+    const { type, remaining } = getMaintenanceStatus(currentKm, lastServiceKm, interval);
+    const nextServiceKm = Number(lastServiceKm) + Number(interval);
+    if (type === 'overdue') return { type, label: remaining === 0 ? 'Troca vence agora' : 'Manutenção vencida', detail: remaining === 0 ? `Manutenção prevista aos ${formatKm(nextServiceKm)} km` : `Atrasada há ${formatKm(Math.abs(remaining))} km · prevista aos ${formatKm(nextServiceKm)} km` };
+    if (type === 'soon') return { type, label: 'Troca próxima', detail: `Faltam ${formatKm(remaining)} km · prevista aos ${formatKm(nextServiceKm)} km` };
+    return { type, label: 'Tudo em dia', detail: `Próxima aos ${formatKm(nextServiceKm)} km · faltam ${formatKm(remaining)} km` };
+  } catch {
+    return { type: 'unknown', label: 'Confira a quilometragem', detail: 'Os dados de manutenção não são válidos para esse hodômetro.' };
+  }
+}
+
+function formatKm(value) {
+  return new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(value);
+}
+
+function uniqueRecordId(history) {
+  const used = new Set(history.map((record) => Number(record.id)));
+  let id = Date.now();
+  while (used.has(id)) id += 1;
+  return id;
+}
+
+
+export default function CarManagementApp() {
+  const [initialStorage] = useState(readSnapshot);
+  const [storageReadError, setStorageReadError] = useState(Boolean(initialStorage.error));
+  const [storageReadMessage, setStorageReadMessage] = useState(initialStorage.error?.message || '');
+  const [history, setHistory] = useState(initialStorage.history || []);
+  const [currentKm, setCurrentKm] = useState(initialStorage.currentKm || 0);
+  const [lastMaintenance, setLastMaintenance] = useState(initialStorage.lastMaintenance || {});
+  const [maintenanceDrafts, setMaintenanceDrafts] = useState({});
+  const [inputKmTotal, setInputKmTotal] = useState('');
+  const [inputTripKm, setInputTripKm] = useState('');
+  const [inputLiters, setInputLiters] = useState('');
+  const [formError, setFormError] = useState('');
+  const [maintenanceError, setMaintenanceError] = useState('');
+  const [storageError, setStorageError] = useState(Boolean(initialStorage.error));
+
+  function applySnapshot(snapshot) {
+    setHistory(snapshot.history);
+    setCurrentKm(snapshot.currentKm);
+    setLastMaintenance(snapshot.lastMaintenance);
+    setStorageReadError(false);
+    setStorageReadMessage('');
+    setStorageError(false);
+  }
+  useEffect(() => {
+    function onStorage(event) {
+      if (event.key !== SNAPSHOT_KEY && event.key !== null && !LEGACY_KEYS.includes(event.key)) return;
+      try {
+        if (event.key === null || (event.key === SNAPSHOT_KEY && event.newValue === null)) throw new Error('Snapshot removido');
+        const latest = readSnapshot();
+        if (latest.error) throw latest.error;
+        applySnapshot(validateSnapshot(latest));
+      } catch (error) {
+        setStorageReadError(true);
+        setStorageReadMessage(error.message || 'Os dados locais não puderam ser validados.');
+        setStorageError(true);
+      }
+    }
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  async function commit(change) {
+    try {
+      const sav
