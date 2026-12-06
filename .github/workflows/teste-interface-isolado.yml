@@ -17,14 +17,14 @@ jobs:
         shell: bash
         run: |
           rm -f test-report.txt
-          (npm ci && npm install --no-save --package-lock=false playwright && npx playwright install chromium) > test-report.txt 2>&1 || exit 1
+          (npm ci && mkdir -p /tmp/frota-pw && cd /tmp/frota-pw && npm init -y && npm install playwright && npx playwright install chromium) > "$GITHUB_WORKSPACE/test-report.txt" 2>&1 || exit 1
       - name: Executar testes
         shell: bash
         run: |
           npm run dev -- --host 127.0.0.1 > /tmp/vite.log 2>&1 &
           for i in {1..30}; do curl -s http://127.0.0.1:5173/ >/dev/null && break; sleep 1; done
           set -o pipefail
-          node test-interface.cjs 2>&1 | tee test-report.txt
+          NODE_PATH=/tmp/frota-pw/node_modules node test-interface.cjs 2>&1 | tee test-report.txt
       - name: Guardar relatório na branch de testes
         if: always()
         run: |
