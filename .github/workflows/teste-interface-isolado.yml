@@ -1,0 +1,36 @@
+name: Teste isolado de interface
+on:
+  push:
+    branches: ["testes/interface-persistencia-pr2"]
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Preparar navegador
+        run: |
+          npm ci
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+      - name: Executar testes
+        shell: bash
+        run: |
+          npm run dev -- --host 127.0.0.1 > /tmp/vite.log 2>&1 &
+          for i in {1..30}; do curl -s http://127.0.0.1:5173/ >/dev/null && break; sleep 1; done
+          set -o pipefail
+          node test-interface.cjs 2>&1 | tee test-report.txt
+      - name: Guardar relatório na branch de testes
+        if: always()
+        run: |
+          test -f test-report.txt || printf "Teste não executado: verifique o log do workflow.\n" > test-report.txt
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add test-report.txt
+          git diff --cached --quiet || git commit -m "Registra resultado de teste isolado"
+          git push origin HEAD:refs/heads/testes/interface-persistencia-pr2
