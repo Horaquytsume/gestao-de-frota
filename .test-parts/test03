@@ -1,0 +1,19 @@
+
+
+def test_legacy_change_blocks_new_write(context):
+    p = open_app(context, {HISTORY: [], ODOMETER: "100000", MAINTENANCE: {}})
+    fill_fuel(p, 101000)
+    submit_fuel(p)
+    expect(p.get_by_label("Hodômetro atual: 101.000 quilômetros")).to_be_visible()
+    second = context.new_page(); second.goto(BASE_URL)
+    second.evaluate("localStorage.setItem('currentKm', '102000')")
+    expect(p.get_by_role("alert")).to_contain_text("bloqueada")
+    assert p.get_by_role("button", name="Salvar abastecimento").is_disabled()
+    assert raw(p, ODOMETER) == "102000"
+    assert len(stored_history(p)) == 1
+
+def test_empty_legacy_km_blocks_writes(context):
+    p = open_app(context, {HISTORY: [], ODOMETER: "", MAINTENANCE: {}})
+    expect(p.get_by_role("alert")).to_be_visible()
+    assert p.get_by_role("button", name="Salvar abastecimento").is_disabled()
+    assert raw(p, ODOMETER) == ""
