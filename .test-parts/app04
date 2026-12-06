@@ -1,0 +1,28 @@
+utton-secondary" type="submit" disabled={storageReadError}>Salvar km</button>
+                        <button className="button button-quiet" type="button" onClick={() => markMaintenanceDone(name)} disabled={storageReadError || currentKm <= 0}>
+                          Feita agora
+                        </button>
+                      </div>
+                    </form>
+                  </article>
+                );
+              })}
+            </div>
+
+            {maintenanceError && <p className="alert alert-error" role="alert">{maintenanceError}</p>}
+
+            <div className="note-box">
+              <span aria-hidden="true">💡</span>
+              <p>Os intervalos são referências configuradas no app. Confira o manual e as recomendações do mecânico para o ano e a versão do seu veículo.</p>
+            </div>
+          </section>
+        </div>
+
+        <footer className="app-footer">
+          <span>Seus registros ficam salvos neste navegador.</span>
+          <span>Gestão de Frota · dados locais</span>
+        </footer>
+      </div>
+    </main>
+  );
+}
