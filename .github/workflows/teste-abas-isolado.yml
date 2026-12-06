@@ -1,0 +1,30 @@
+name: Teste isolado da correção entre abas
+on:
+  push:
+    branches: [testes/correcao-abas-isolada]
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: cat .test-parts/app* > src/App.jsx && cat .test-parts/test* > test_snapshot.py
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: pip install pytest playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Teste de navegador com dados fictícios
+        run: |
+          npm run dev -- --host 127.0.0.1 --port 5173 > /tmp/frota-vite.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          for n in $(seq 1 30); do curl -fsS http://127.0.0.1:5173/ > /dev/null && break; sleep 1; done
+          python -m pytest -v --tb=short test_snapshot.py
