@@ -1,0 +1,33 @@
+
+
+def test_real_old_tab_and_new_tab_preserve_divergent_copies(context):
+    from pathlib import Path
+    from urllib.request import urlopen
+    oldurl = "https://raw.githubusercontent.com/Horaquytsume/gestao-de-frota/30a4b5906a841bac53e6d60914d9dd3864d7dc66/src/App.jsx"
+    files = [Path("src/LegacyApp.test.jsx"), Path("src/legacy-entry.test.jsx"), Path("legacy-test.html")]
+    files[0].write_text(urlopen(oldurl, timeout=20).read().decode("utf-8"))
+    files[1].write_text("import React from 'react'; import {createRoot} from 'react-dom/client'; import Legacy from './LegacyApp.test.jsx'; createRoot(document.getElementById('root')).render(<Legacy/>);")
+    files[2].write_text('<html><div id="root"></div><script type="module" src="/src/legacy-entry.test.jsx"></script></html>')
+    try:
+        context.add_init_script("if (!localStorage.getItem('__seed')) { localStorage.setItem('carHistory','[]'); localStorage.setItem('currentKm','100000'); localStorage.setItem('carMaintenance','{}'); localStorage.setItem('__seed','1'); }")
+        old = context.new_page(); old.goto(BASE_URL + '/legacy-test.html')
+        expect(old.get_by_role('heading',name='Gestão de Frota')).to_be_visible()
+        expect(old.get_by_label('Hodômetro atual: 100.000 quilômetros')).to_be_visible()
+        new = context.new_page(); new.goto(BASE_URL)
+        expect(new.get_by_role('heading',name='Gestão de Frota')).to_be_visible()
+        fill_fuel(new, 101000, '101', '10'); submit_fuel(new)
+        expect(new.get_by_label('Hodômetro atual: 101.000 quilômetros')).to_be_visible()
+        before = raw(new, 'carSnapshot.v1')
+        assert json.loads(before)['history'][0]['tripKm'] == 101
+        fill_fuel(old, 100500, '202', '20'); submit_fuel(old)
+        expect(new.get_by_role('alert')).to_contain_text('bloqueada')
+        assert new.get_by_role('button',name='Salvar abastecimento').is_disabled()
+        assert raw(new, 'carSnapshot.v1') == before
+        legacy = json.loads(raw(new, HISTORY))
+        assert len(legacy) == 1 and legacy[0]['tripKm'] == 202
+        assert raw(new, ODOMETER) == '100500'
+        new.reload(); expect(new.get_by_role('alert')).to_be_visible()
+        assert raw(new, 'carSnapshot.v1') == before
+        assert json.loads(raw(new,HISTORY))[0]['tripKm'] == 202
+    finally:
+        for f in files: f.unlink(missing_ok=True)
