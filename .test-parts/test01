@@ -1,0 +1,74 @@
+TENANCE:{}}
+    a, b = open_app(context, seed), None
+    b = context.new_page(); b.goto(BASE_URL)
+    fill_fuel(a, 101000, "101", "10"); fill_fuel(b, 101000, "202", "20")
+    # Schedule both submit events for the same event-loop turn in separate tabs.
+    a.evaluate("setTimeout(()=>document.querySelector('.fuel-form').requestSubmit(),0)")
+    b.evaluate("setTimeout(()=>document.querySelector('.fuel-form').requestSubmit(),0)")
+    deadline=time.time()+5
+    while time.time()<deadline:
+        try:
+            rows=stored_history(a)
+            if len(rows)>=2: break
+        except Exception: pass
+        time.sleep(.05)
+    assert len(rows)==2, f"expected both tab writes; storage contains {rows!r}"
+    assert {r['tripKm'] for r in rows} == {101,202}
+    assert len({r["id"] for r in rows}) == 2
+    a.reload()
+    assert len(stored_history(a)) == 2
+    assert all(r['kmTotal']==101000 for r in rows)
+
+def test_invalid_odometer_racing_valid_write_never_corrupts_or_replaces_it(context):
+    seed={HISTORY:[],ODOMETER:"100000",MAINTENANCE:{}}
+    a=open_app(context,seed); b=context.new_page(); b.goto(BASE_URL)
+    fill_fuel(a,101000,"101","10"); fill_fuel(b,99000,"99","9")
+    a.evaluate("setTimeout(()=>document.querySelector('.fuel-form').requestSubmit(),0)")
+    b.evaluate("setTimeout(()=>document.querySelector('.fuel-form').requestSubmit(),0)")
+    deadline=time.time()+5
+    while time.time()<deadline:
+        rows=stored_history(a)
+        if rows and rows[0]['kmTotal']==101000: break
+        time.sleep(.05)
+    assert len(rows)==1 and rows[0]['kmTotal']==101000, f"unexpected final records {rows!r}"
+    assert json.loads(raw(a,"carSnapshot.v1"))["currentKm"]==101000
+
+def set_maintenance(page, name, km):
+    card=page.locator("article.maintenance-card").filter(has=page.get_by_role("heading",name=name,exact=True))
+    card.get_by_label("Última manutenção aos (km)").fill(str(km))
+    card.get_by_role("button",name="Salvar km").click()
+
+def test_simultaneous_distinct_maintenance_updates_merge(context):
+    seed={HISTORY:[],ODOMETER:"100000",MAINTENANCE:{}}
+    a=open_app(context,seed); b=context.new_page(); b.goto(BASE_URL)
+    set_maintenance(a,"Óleo do motor",90000); set_maintenance(b,"Bucha do trambulador",80000)
+    deadline=time.time()+5
+    while time.time()<deadline:
+        data=json.loads(raw(a,"carSnapshot.v1") or "{}").get("lastMaintenance", {})
+        if len(data)>=2: break
+        time.sleep(.05)
+    assert data.get("Óleo do motor")==90000 and data.get("Bucha do trambulador")==80000, f"lost maintenance update: {data!r}"
+
+def test_other_tab_receives_storage_change(context):
+    p=open_app(context,{HISTORY:[],ODOMETER:"100000",MAINTENANCE:{}})
+    other=context.new_page(); other.goto(BASE_URL)
+    fill_fuel(p,101000,"101","10"); submit_fuel(p)
+    expect(other.get_by_label("Hodômetro atual: 101.000 quilômetros")).to_be_visible(timeout=5000)
+    expect(other.get_by_text("101.000 km",exact=False).first).to_be_visible(timeout=5000)
+
+def test_without_web_locks_writes_are_blocked_without_data_loss(context):
+    initial=[record(100000,300,30)]
+    p=open_app(context,{HISTORY:initial,ODOMETER:"100000",MAINTENANCE:{}}, "Object.defineProperty(navigator,'locks',{configurable:true,value:undefined});")
+    fill_fuel(p,101000,"101","10")
+    button=p.get_by_role("button",name="Salvar abastecimento")
+    if not button.is_disabled(): button.click()
+    expect(p.get_by_role("alert").or_(p.get_by_role("status"))).to_be_visible()
+    assert json.loads(raw(p,HISTORY))==initial
+    assert raw(p,ODOMETER)=="100000"
+
+def test_valid_legacy_records_load_without_loss(context):
+    # Older saved records may contain numeric fields as strings and omit average; retain and normalize them.
+    legacy=[{"id":"41","date":"30/11/2026","kmTotal":"98000","tripKm":"400","liters":"40"}]
+    p=open_app(context,{HISTORY:legacy,ODOMETER:"98000",MAINTENANCE:{"Óleo do motor":"90000"}})
+    expect(p.get_by_text("10,00 km/L")).to_be_visible()
+    assert len(stored_his
