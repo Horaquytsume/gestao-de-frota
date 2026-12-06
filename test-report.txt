@@ -1,1 +1,9 @@
-Teste não executado: verifique o log do workflow.
+
+added 42 packages, and audited 43 packages in 3s
+
+13 packages are looking for funding
+  run `npm fund` for details
+
+found 0 vulnerabilities
+npm error Cannot read properties of null (reading 'edgesOut')
+npm error A complete log of this run can be found in: /home/runner/.npm/_logs/2026-12-06T21_05_11_771Z-debug-0.log
