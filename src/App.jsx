@@ -14,6 +14,31 @@ const maintenanceItems = [
   { name: 'Bieletas da suspensão', interval: 50_000 },
 ];
 
+// Verifica tudo antes de qualquer gravação automática; não descarta registros inválidos.
+function hasStorageReadError() {
+  try {
+    const rawHistory = window.localStorage.getItem(HISTORY_KEY);
+    if (rawHistory !== null) {
+      const records = JSON.parse(rawHistory);
+      if (!Array.isArray(records) || records.some((r) => !r || typeof r !== 'object'
+        || !Number.isFinite(Number(r.id)) || !Number.isFinite(Number(r.kmTotal))
+        || !Number.isFinite(Number(r.tripKm)) || !Number.isFinite(Number(r.liters))
+        || Number(r.tripKm) <= 0 || Number(r.liters) <= 0)) return true;
+    }
+    const rawKm = window.localStorage.getItem(ODOMETER_KEY);
+    if (rawKm !== null && (rawKm.trim() === '' || !Number.isFinite(Number(rawKm)) || Number(rawKm) < 0)) return true;
+    const rawMaintenance = window.localStorage.getItem(MAINTENANCE_KEY);
+    if (rawMaintenance !== null) {
+      const entries = JSON.parse(rawMaintenance);
+      if (!entries || typeof entries !== 'object' || Array.isArray(entries)
+        || Object.values(entries).some((v) => !Number.isFinite(Number(v)) || Number(v) < 0)) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 function readHistory() {
   try {
     const saved = JSON.parse(window.localStorage.getItem(HISTORY_KEY) || '[]');
@@ -83,6 +108,7 @@ function formatKm(value) {
 
 
 export default function CarManagementApp() {
+  const [storageReadError] = useState(hasStorageReadError);
   const [history, setHistory] = useState(readHistory);
   const [currentKm, setCurrentKm] = useState(readOdometer);
   const [lastMaintenance, setLastMaintenance] = useState(readMaintenance);
@@ -95,6 +121,7 @@ export default function CarManagementApp() {
   const [storageError, setStorageError] = useState(false);
 
   useEffect(() => {
+    if (storageReadError) return;
     try {
       window.localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
       window.localStorage.setItem(ODOMETER_KEY, String(currentKm));
@@ -103,10 +130,11 @@ export default function CarManagementApp() {
     } catch {
       setStorageError(true);
     }
-  }, [history, currentKm, lastMaintenance]);
+  }, [history, currentKm, lastMaintenance, storageReadError]);
 
   function handleAddRecord(event) {
     event.preventDefault();
+    if (storageReadError) return;
     setFormError('');
 
     const kmTotal = Number(inputKmTotal);
@@ -148,6 +176,7 @@ export default function CarManagementApp() {
 
   function handleSaveMaintenance(event, part) {
     event.preventDefault();
+    if (storageReadError) return;
     setMaintenanceError('');
     const value = maintenanceDrafts[part] ?? '';
     const serviceKm = Number(value);
@@ -166,6 +195,7 @@ export default function CarManagementApp() {
   }
 
   function markMaintenanceDone(part) {
+    if (storageReadError) return;
     if (currentKm <= 0) {
       setMaintenanceError('Registre primeiro a quilometragem atual do veículo.');
       return;
@@ -193,6 +223,11 @@ export default function CarManagementApp() {
           </div>
         </header>
 
+        {storageReadError && (
+          <div className="alert alert-error" role="alert">
+            Não foi possível ler todos os dados salvos. Para proteger os registros, a gravação está bloqueada. Faça uma cópia do armazenamento local antes de tentar recuperar os dados.
+          </div>
+        )}
         {storageError && (
           <div className="alert alert-warning" role="status">
             O navegador não conseguiu salvar os dados. Confira as permissões de armazenamento local.
@@ -267,7 +302,7 @@ export default function CarManagementApp() {
 
                 {formError && <p className="alert alert-error" role="alert">{formError}</p>}
 
-                <button className="button button-primary" type="submit">Salvar abastecimento</button>
+                <button className="button button-primary" type="submit" disabled={storageReadError}>Salvar abastecimento</button>
               </form>
             </section>
 
@@ -288,7 +323,7 @@ export default function CarManagementApp() {
                 </div>
               ) : (
                 <ul className="history-list">
-                  {history.slice(0, 5).map((record) => (
+                  {history.map((record) => (
                     <li className="history-item" key={record.id}>
                       <div>
                         <strong>{Number(record.average).toFixed(2).replace('.', ',')} km/L</strong>
@@ -349,8 +384,8 @@ export default function CarManagementApp() {
                         />
                       </label>
                       <div className="maintenance-actions">
-                        <button className="button button-secondary" type="submit">Salvar km</button>
-                        <button className="button button-quiet" type="button" onClick={() => markMaintenanceDone(name)} disabled={currentKm <= 0}>
+                        <button className="button button-secondary" type="submit" disabled={storageReadError}>Salvar km</button>
+                        <button className="button button-quiet" type="button" onClick={() => markMaintenanceDone(name)} disabled={storageReadError || currentKm <= 0}>
                           Feita agora
                         </button>
                       </div>
