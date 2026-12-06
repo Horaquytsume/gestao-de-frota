@@ -1,0 +1,10 @@
+tory(p))==1
+    p.reload(); expect(p.get_by_text("10,00 km/L")).to_be_visible()
+    assert len(stored_history(p))==1
+
+def test_corrupt_legacy_entry_is_not_silently_discarded(context):
+    legacy='[{"id":"41","kmTotal":"98000","tripKm":"400","liters":"40"},{"id":"42","kmTotal":"bad","tripKm":"200","liters":"20"}]'
+    p=open_app(context,{HISTORY:legacy,ODOMETER:"98000",MAINTENANCE:{}})
+    expect(p.get_by_role("alert")).to_be_visible()
+    assert raw(p,HISTORY)==legacy
+    assert p.get_by_role("button",name="Salvar abastecimento").is_disabled()
