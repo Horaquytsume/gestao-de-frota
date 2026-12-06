@@ -1,0 +1,106 @@
+ed = await transact(change);
+      applySnapshot(saved);
+      return saved;
+    } catch (error) {
+      if (error.code === 'STALE_KM') setFormError(error.message);
+      else if (error.code === 'STALE_MAINTENANCE') setMaintenanceError(error.message);
+      else {
+        setStorageError(true);
+        if (error.code === 'DATA_INVALID' || error.code === 'LEGACY_CHANGED') {
+          setStorageReadError(true);
+          setStorageReadMessage(error.message || 'Os dados locais não puderam ser validados.');
+        }
+      }
+      return null;
+    }
+  }
+
+  function handleAddRecord(event) {
+    event.preventDefault();
+    if (storageReadError) return;
+    setFormError('');
+
+    const kmTotal = Number(inputKmTotal);
+    const tripKm = Number(inputTripKm);
+    const liters = Number(inputLiters);
+
+    if (inputKmTotal.trim() === '' || !Number.isInteger(kmTotal) || kmTotal < 0) {
+      setFormError('Informe uma quilometragem total válida, sem casas decimais.');
+      return;
+    }
+    if (kmTotal < currentKm) {
+      setFormError(`O hodômetro não pode diminuir. O último registro foi ${formatKm(currentKm)} km.`);
+      return;
+    }
+    if (inputTripKm.trim() === '' || !Number.isFinite(tripKm) || tripKm <= 0) {
+      setFormError('Informe uma distância rodada maior que zero.');
+      return;
+    }
+    if (inputLiters.trim() === '' || !Number.isFinite(liters) || liters <= 0) {
+      setFormError('Informe uma quantidade de litros maior que zero.');
+      return;
+    }
+
+    commit((current) => {
+      if (kmTotal < current.currentKm) {
+        throw Object.assign(new Error(`O hodômetro salvo mudou para ${formatKm(current.currentKm)} km. Corrija o valor no formulário e tente novamente.`), { code: 'STALE_KM' });
+      }
+      const newRecord = {
+        id: uniqueRecordId(current.history),
+        date: new Date().toLocaleDateString('pt-BR'),
+        kmTotal,
+        tripKm,
+        liters,
+        average: calculateAverage(tripKm, liters),
+      };
+      return { ...current, history: [newRecord, ...current.history], currentKm: kmTotal };
+    }).then((saved) => {
+      if (!saved) return;
+      setInputKmTotal(''); setInputTripKm(''); setInputLiters('');
+    });
+  }
+
+  function handleSaveMaintenance(event, part) {
+    event.preventDefault();
+    if (storageReadError) return;
+    setMaintenanceError('');
+    const value = maintenanceDrafts[part] ?? '';
+    const serviceKm = Number(value);
+
+    if (String(value).trim() === '' || !Number.isInteger(serviceKm) || serviceKm < 0) {
+      setMaintenanceError('Informe uma quilometragem válida para a última manutenção.');
+      return;
+    }
+    if (serviceKm > currentKm) {
+      setMaintenanceError(`A última manutenção não pode passar do hodômetro atual (${formatKm(currentKm)} km).`);
+      return;
+    }
+    commit((current) => {
+      if (serviceKm > current.currentKm) throw Object.assign(new Error(`O hodômetro salvo mudou para ${formatKm(current.currentKm)} km. Corrija a quilometragem da manutenção.`), { code: 'STALE_MAINTENANCE' });
+      return { ...current, lastMaintenance: { ...current.lastMaintenance, [part]: serviceKm } };
+    }).then((saved) => { if (saved) setMaintenanceError(''); });
+  }
+
+  function markMaintenanceDone(part) {
+    if (storageReadError) return;
+    if (currentKm <= 0) {
+      setMaintenanceError('Registre primeiro a quilometragem atual do veículo.');
+      return;
+    }
+    const markedKm = currentKm;
+    commit((current) => ({ ...current, lastMaintenance: { ...current.lastMaintenance, [part]: current.currentKm } }))
+      .then((saved) => {
+        if (!saved) return;
+        setMaintenanceDrafts((previous) => ({ ...previous, [part]: String(saved.currentKm) }));
+        setMaintenanceError('');
+      });
+  }
+
+  return (
+    <main className="app-shell">
+      <div className="app-container">
+        <header className="topbar">
+          <div className="brand-block">
+            <div className="brand-icon" aria-hidden="true">🚘</div>
+            <div>
+              <p classNam
