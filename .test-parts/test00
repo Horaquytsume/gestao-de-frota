@@ -1,0 +1,85 @@
+"""Black-box Playwright regression tests for the fleet app; no app source imports."""
+import json
+import os
+import time
+from playwright.sync_api import sync_playwright, expect
+import pytest
+
+BASE_URL = os.getenv("FROTA_BASE_URL", "http://127.0.0.1:5173")
+HISTORY, ODOMETER, MAINTENANCE = "carHistory", "currentKm", "carMaintenance"
+
+@pytest.fixture(scope="session")
+def browser():
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True, executable_path=os.getenv("CHROMIUM"))
+        yield b
+        b.close()
+
+@pytest.fixture
+def context(browser):
+    c = browser.new_context()
+    yield c
+    c.close()
+
+def open_app(context, seed=None, script=""):
+    if seed is not None:
+        payload = json.dumps(seed, ensure_ascii=False)
+        context.add_init_script(f"""(() => {{ if (!localStorage.getItem('__frota_test_seeded')) {{ const d={payload}; for (const [k,v] of Object.entries(d)) localStorage.setItem(k, typeof v==='string'?v:JSON.stringify(v)); localStorage.setItem('__frota_test_seeded','1'); }} {script} }})()""")
+    elif script:
+        context.add_init_script(script)
+    page = context.new_page()
+    page.goto(BASE_URL, wait_until="domcontentloaded")
+    expect(page.get_by_role("heading", name="Gestão de Frota")).to_be_visible()
+    return page
+
+def raw(page, key):
+    return page.evaluate("k => localStorage.getItem(k)", key)
+
+def record(km, trip, liters, id=7001):
+    return {"id":id,"date":"01/12/2026","kmTotal":km,"tripKm":trip,"liters":liters,"average":trip/liters}
+
+def fill_fuel(page, km, trip="100", liters="10"):
+    page.get_by_label("Quilometragem total no painel").fill(str(km))
+    page.get_by_label("Distância rodada").fill(str(trip))
+    page.get_by_label("Combustível abastecido").fill(str(liters))
+
+def submit_fuel(page):
+    page.get_by_role("button", name="Salvar abastecimento").click()
+
+def stored_history(page):
+    snap = raw(page, "carSnapshot.v1")
+    return json.loads(snap)["history"] if snap else json.loads(raw(page, HISTORY) or "[]")
+
+def test_record_persists_and_restores_after_reload(context):
+    p = open_app(context, {HISTORY: [], ODOMETER: "0", MAINTENANCE: {}})
+    fill_fuel(p, 125000, "450", "40")
+    submit_fuel(p)
+    expect(p.get_by_text("125.000 km", exact=False).first).to_be_visible()
+    saved = stored_history(p)
+    assert len(saved) == 1 and saved[0]["kmTotal"] == 125000 and saved[0]["average"] == pytest.approx(11.25)
+    p.reload(); expect(p.get_by_text("125.000 km", exact=False).first).to_be_visible()
+    assert stored_history(p) == saved
+
+def test_corrupt_storage_is_preserved_and_writes_are_blocked(context):
+    broken = '[{"id":1,"kmTotal":"oops"}'
+    p = open_app(context, {HISTORY: broken, ODOMETER: "50000", MAINTENANCE: {}})
+    expect(p.get_by_role("alert")).to_contain_text("gravação está bloqueada")
+    assert raw(p, HISTORY) == broken
+    assert p.get_by_role("button", name="Salvar abastecimento").is_disabled()
+    p.reload(); assert raw(p, HISTORY) == broken
+
+def test_local_storage_read_denied_does_not_overwrite(context):
+    p = open_app(context, {HISTORY:[record(50000,100,10)], ODOMETER:"50000", MAINTENANCE:{}}, "Object.defineProperty(Storage.prototype,'getItem',{configurable:true,value(){throw new DOMException('denied','SecurityError')}});")
+    expect(p.get_by_role("alert")).to_be_visible()
+    assert p.get_by_role("button", name="Salvar abastecimento").is_disabled()
+
+def test_local_storage_write_failure_is_reported_and_existing_data_survives(context):
+    existing = [record(50000,100,10)]
+    p = open_app(context, {HISTORY:existing, ODOMETER:"50000", MAINTENANCE:{}}, "Object.defineProperty(Storage.prototype,'setItem',{configurable:true,value(){throw new DOMException('denied','QuotaExceededError')}});")
+    fill_fuel(p, 51000)
+    submit_fuel(p)
+    expect(p.get_by_role("status")).to_be_visible()
+    assert json.loads(raw(p,HISTORY)) == existing
+
+def test_two_tabs_simultaneous_records_do_not_lose_either(context):
+    seed = {HISTORY:[], ODOMETER:"100000", MAIN
