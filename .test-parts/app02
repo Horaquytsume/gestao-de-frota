@@ -1,0 +1,91 @@
+e="eyebrow">PAINEL DO VEÍCULO</p>
+              <h1>Gestão de Frota</h1>
+              <p className="muted">Kia Cerato · abastecimentos e manutenção</p>
+            </div>
+          </div>
+          <div className="odometer-card" aria-label={`Hodômetro atual: ${formatKm(currentKm)} quilômetros`}>
+            <span className="odometer-label">Hodômetro atual</span>
+            <strong>{formatKm(currentKm)} <small>km</small></strong>
+          </div>
+        </header>
+
+        {storageReadError && (
+          <div className="alert alert-error" role="alert">
+            {storageReadMessage || 'Não foi possível ler todos os dados salvos.'} Para proteger os registros, a gravação está bloqueada. Faça uma cópia do armazenamento local antes de tentar recuperar os dados.
+          </div>
+        )}
+        {storageError && (
+          <div className="alert alert-warning" role="status">
+            Armazenamento transacional indisponível ou gravação não confirmada. Confira os registros antes de tentar novamente. Use um navegador compatível com navigator.locks; em file:// pode não funcionar.
+          </div>
+        )}
+
+        <div className="dashboard-grid">
+          <div className="left-column">
+            <section className="panel" aria-labelledby="fuel-heading">
+              <div className="section-heading">
+                <span className="section-icon" aria-hidden="true">⛽</span>
+                <div>
+                  <p className="eyebrow">CONSUMO</p>
+                  <h2 id="fuel-heading">Registrar abastecimento</h2>
+                </div>
+              </div>
+
+              <form className="fuel-form" onSubmit={handleAddRecord} noValidate>
+                <label className="field field-full">
+                  <span>Quilometragem total no painel</span>
+                  <div className="input-with-suffix">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={currentKm}
+                      step="1"
+                      required
+                      value={inputKmTotal}
+                      onChange={(event) => setInputKmTotal(event.target.value)}
+                      placeholder="Ex.: 125000"
+                      aria-describedby="km-help"
+                    />
+                    <span>km</span>
+                  </div>
+                  <small id="km-help">Não pode ser menor que o último registro ({formatKm(currentKm)} km).</small>
+                </label>
+
+                <div className="field-row">
+                  <label className="field">
+                    <span>Distância rodada</span>
+                    <div className="input-with-suffix">
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min="0.1"
+                        step="0.1"
+                        required
+                        value={inputTripKm}
+                        onChange={(event) => setInputTripKm(event.target.value)}
+                        placeholder="450,5"
+                      />
+                      <span>km</span>
+                    </div>
+                  </label>
+                  <label className="field">
+                    <span>Combustível abastecido</span>
+                    <div className="input-with-suffix">
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min="0.1"
+                        step="0.1"
+                        required
+                        value={inputLiters}
+                        onChange={(event) => setInputLiters(event.target.value)}
+                        placeholder="40,2"
+                      />
+                      <span>L</span>
+                    </div>
+                  </label>
+                </div>
+
+                {formError && <p className="alert alert-error" role="alert">{formError}</p>}
+
+                <button className="button butto
