@@ -1,9 +1,9 @@
+PASSOU: abastecimento e manutenção persistem após recarregar
+PASSOU: histórico completo com seis registros
+PASSOU: dados corrompidos são preservados e botões ficam bloqueados
+PASSOU: falha de leitura bloqueia gravações
+PASSOU: falha de gravação é avisada
+FALHOU: duas abas preservam registros de ambas | esperados 2 registros, restaram 1
 
-added 42 packages, and audited 43 packages in 3s
+1 !== 2
 
-13 packages are looking for funding
-  run `npm fund` for details
-
-found 0 vulnerabilities
-npm error Cannot read properties of null (reading 'edgesOut')
-npm error A complete log of this run can be found in: /home/runner/.npm/_logs/2026-12-06T21_05_11_771Z-debug-0.log
