@@ -1,22 +1,27 @@
-"""Envio privado dos relatórios do assistente via Gmail SMTP.
+"""Envio privado de relatórios pela Gmail API com OAuth 2.0.
 
-Não responde a issues nem publica comentários. O destinatário é sempre o
-endereço autenticado configurado em GMAIL_USUARIO.
+O destinatário é configurado fora do repositório; nunca é derivado de issues
+ou de conteúdo produzido pelo modelo. Este módulo não publica respostas.
 """
 from __future__ import annotations
 
+import base64
+import json
 import os
 import re
-import smtplib
 import ssl
 import sys
+import urllib.parse
+import urllib.request
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Mapping, Sequence
 
-SMTP_HOST = "smtp.gmail.com"
-SMTP_PORT = 465
-SMTP_TIMEOUT = 15
+TOKEN_URL = "https://oauth2.googleapis.com/token"
+SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
+HTTP_TIMEOUT = 15
+MAX_RESPONSE_BYTES = 1_000_000
 BASE_DIR = Path(__file__).resolve().parents[2]
 
 REPORTS = {
@@ -25,8 +30,7 @@ REPORTS = {
     "visitas": ("relatorio-visitas.json", "Relatorio privado"),
 }
 
-# Restrito a endereços simples ASCII: impede que configuração acidental ou
-# maliciosa injete outros destinatários/cabeçalhos.
+# Endereço ASCII simples; rejeita CR/LF e construções de cabeçalho/destinatário.
 _EMAIL_RE = re.compile(
     r"\A[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
     r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}\Z"
@@ -37,30 +41,83 @@ class DeliveryError(Exception):
     """Erro de envio com mensagem segura para exibição no terminal."""
 
 
-def _credentials(environ: Mapping[str, str]) -> tuple[str, str]:
-    user = environ.get("GMAIL_USUARIO", "")
-    password = environ.get("GMAIL_SENHA_APP", "")
-    if not user or not password:
-        raise DeliveryError("Credenciais Gmail ausentes.")
-    if not _EMAIL_RE.fullmatch(user):
-        raise DeliveryError("GMAIL_USUARIO inválido.")
-    return user, password
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Não encaminha requisições/token Bearer a um destino de redirect."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _open_https(request: urllib.request.Request, timeout: int):
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+        _NoRedirect(),
+    )
+    return opener.open(request, timeout=timeout)
+
+
+def _credentials(environ: Mapping[str, str]) -> tuple[str, str, str, str]:
+    client_id = environ.get("GMAIL_CLIENT_ID", "")
+    client_secret = environ.get("GMAIL_CLIENT_SECRET", "")
+    refresh_token = environ.get("GMAIL_REFRESH_TOKEN", "")
+    recipient = environ.get("GMAIL_RECIPIENT", "")
+    if not all((client_id, client_secret, refresh_token, recipient)):
+        raise DeliveryError("Configuração Gmail incompleta.")
+    if not _EMAIL_RE.fullmatch(recipient):
+        raise DeliveryError("Destinatário Gmail inválido.")
+    return client_id, client_secret, refresh_token, recipient
+
+
+def _post_json(url: str, payload: bytes, headers: Mapping[str, str]) -> Mapping[str, object]:
+    request = urllib.request.Request(url, data=payload, headers=dict(headers), method="POST")
+    with _open_https(request, HTTP_TIMEOUT) as response:
+        raw = response.read(MAX_RESPONSE_BYTES + 1)
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise DeliveryError("Resposta do serviço inválida.")
+    parsed = json.loads(raw.decode("utf-8"))
+    if not isinstance(parsed, dict):
+        raise DeliveryError("Resposta do serviço inválida.")
+    return parsed
+
+
+def _access_token(client_id: str, client_secret: str, refresh_token: str) -> str:
+    form = urllib.parse.urlencode({
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "refresh_token": refresh_token,
+        "grant_type": "refresh_token",
+    }).encode("ascii")
+    result = _post_json(
+        TOKEN_URL,
+        form,
+        {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+    )
+    # Google pode retornar scope; se o fizer, exija exatamente a permissão mínima.
+    # Se ausente, não se presume qual escopo foi concedido: isso deve ser conferido
+    # no consentimento OAuth e no cadastro do cliente.
+    if "scope" in result:
+        returned_scopes = result["scope"]
+        if not isinstance(returned_scopes, str) or set(returned_scopes.split()) != {SEND_SCOPE}:
+            raise DeliveryError("Escopos OAuth inesperados.")
+    token = result.get("access_token")
+    if not isinstance(token, str) or not token or result.get("token_type", "Bearer").lower() != "bearer":
+        raise DeliveryError("Resposta OAuth inválida.")
+    return token
 
 
 def send_report(
     report_type: str,
     *,
     environ: Mapping[str, str] | None = None,
-    smtp_factory=None,
     base_dir: Path | None = None,
 ) -> None:
-    """Envia o arquivo do tipo selecionado somente ao usuário autenticado."""
+    """Envia um relatório selecionado somente ao endereço configurado."""
     if report_type not in REPORTS:
         raise ValueError("Tipo de relatório inválido.")
 
     env = os.environ if environ is None else environ
-    # Validar segredos antes de abrir qualquer conexão de rede.
-    sender, password = _credentials(env)
+    # Validar configuração e ler o arquivo antes de abrir qualquer conexão.
+    client_id, client_secret, refresh_token, recipient = _credentials(env)
     filename, subject = REPORTS[report_type]
     root = BASE_DIR if base_dir is None else Path(base_dir)
     try:
@@ -69,24 +126,24 @@ def send_report(
         raise DeliveryError("Não foi possível ler o relatório.") from None
 
     message = EmailMessage()
-    message["From"] = sender
-    message["To"] = sender
+    message["From"] = recipient
+    message["To"] = recipient
     message["Subject"] = subject
     message.set_content(body)
+    raw_message = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
 
-    factory = smtplib.SMTP_SSL if smtp_factory is None else smtp_factory
     try:
-        with factory(
-            SMTP_HOST,
-            SMTP_PORT,
-            context=ssl.create_default_context(),
-            timeout=SMTP_TIMEOUT,
-        ) as server:
-            server.login(sender, password)
-            # Destinatário explícito, independente de qualquer conteúdo do arquivo.
-            server.send_message(message, from_addr=sender, to_addrs=[sender])
+        token = _access_token(client_id, client_secret, refresh_token)
+        payload = json.dumps({"raw": raw_message}, separators=(",", ":")).encode("utf-8")
+        result = _post_json(
+            SEND_URL,
+            payload,
+            {"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"},
+        )
+        if not isinstance(result.get("id"), str) or not result["id"]:
+            raise DeliveryError("Resposta de envio inválida.")
     except Exception:
-        # A exceção original pode conter endereço, resposta SMTP ou dados sensíveis.
+        # Nunca propagar erros HTTP/JSON: podem incluir tokens, corpo ou dados privados.
         raise DeliveryError("Falha segura no envio do relatório.") from None
 
 
