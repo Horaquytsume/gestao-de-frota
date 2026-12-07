@@ -1,21 +1,10 @@
-name: Assistente - responder dúvidas
+name: Assistente - respostas desativadas
 on:
-  issues:
-    types: [opened]
-permissions:
-  contents: read
-  issues: write
+  workflow_dispatch:
+permissions: {}
 jobs:
-  responder:
-    if: github.event.issue.user.type != 'Bot'
+  desativado:
+    if: ${{ false }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Preparar resposta e publicar
-        env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          GH_TOKEN: ${{ github.token }}
-        run: python .github/assistente/ajuda.py
+      - run: echo 'Respostas automáticas desativadas.'

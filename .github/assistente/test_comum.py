@@ -56,6 +56,32 @@ class TestOpenRouterGratuito(unittest.TestCase):
                     runpy.run_path(str(ROOT / 'ajuda.py'))
                 publicar.assert_not_called()
 
+    def test_rascunho_local_sem_github_e_sem_sobrescrever(self):
+        with tempfile.TemporaryDirectory() as d:
+            pasta = pathlib.Path(d)
+            evento = pasta / 'evento.json'
+            evento.write_text(json.dumps({'issue': {'number': 8, 'title': 'Teste', 'body': 'Fictício'}}), encoding='utf-8')
+            anterior = os.getcwd()
+            try:
+                os.chdir(pasta)
+                with patch.dict(os.environ, {'GITHUB_EVENT_PATH': str(evento)}, clear=True), patch.object(comum, 'perguntar', return_value='Resposta fictícia'), patch('urllib.request.urlopen', side_effect=AssertionError('Rede proibida')):
+                    runpy.run_path(str(ROOT / 'ajuda.py'))
+                    rascunho = pasta / 'resposta-issue.md'
+                    self.assertIn('Resposta fictícia', rascunho.read_text(encoding='utf-8'))
+                    with self.assertRaises(FileExistsError):
+                        runpy.run_path(str(ROOT / 'ajuda.py'))
+                    self.assertIn('Resposta fictícia', rascunho.read_text(encoding='utf-8'))
+            finally:
+                os.chdir(anterior)
+
+    def test_workflow_nao_publica_nem_gere_respostas(self):
+        fluxo = (ROOT.parent / 'workflows' / 'assistente-ajuda.yml').read_text(encoding='utf-8')
+        self.assertNotIn('issues: write', fluxo)
+        self.assertNotIn('types: [opened]', fluxo)
+        self.assertNotIn('GH_TOKEN', fluxo)
+        self.assertNotIn('upload-artifact', fluxo)
+        self.assertIn('if: ${{ false }}', fluxo)
+
     def test_timeout_ou_json_invalido_falham_sem_nova_chamada(self):
         for erro in (TimeoutError('simulado'), json.JSONDecodeError('invalido', '', 0)):
             with self.subTest(erro=type(erro).__name__), patch('urllib.request.urlopen', side_effect=erro) as rede:
