@@ -19,6 +19,8 @@ jobs:
         run: python .github/assistente/revisao.py >/dev/null 2>&1
       - name: Enviar revisão por Gmail
         env:
-          GMAIL_USUARIO: ${{ secrets.GMAIL_USUARIO }}
-          GMAIL_SENHA_APP: ${{ secrets.GMAIL_SENHA_APP }}
+          GMAIL_CLIENT_ID: ${{ secrets.GMAIL_CLIENT_ID }}
+          GMAIL_CLIENT_SECRET: ${{ secrets.GMAIL_CLIENT_SECRET }}
+          GMAIL_REFRESH_TOKEN: ${{ secrets.GMAIL_REFRESH_TOKEN }}
+          GMAIL_RECIPIENT: ${{ secrets.GMAIL_RECIPIENT }}
         run: python .github/assistente/enviar_email.py revisao >/dev/null 2>&1
