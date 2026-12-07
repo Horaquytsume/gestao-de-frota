@@ -1,12 +1,23 @@
-"""Testes unitários locais: nenhuma conexão SMTP nem credencial real."""
-import ssl
+"""Testes locais de Gmail API/OAuth; toda a rede é simulada."""
+import base64
+import io
+import json
 import tempfile
 import unittest
-from email.message import EmailMessage
+from email import message_from_bytes
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import enviar_email as sender
+
+
+class FakeResponse(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+        return False
 
 
 class SendReportTests(unittest.TestCase):
@@ -14,105 +25,151 @@ class SendReportTests(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
         self.root = Path(self.temp_dir.name)
-        self.user = "owner@example.test"
-        self.env = {"GMAIL_USUARIO": self.user, "GMAIL_SENHA_APP": "fake-test-secret"}
+        self.recipient = "owner@example.test"
+        self.env = {
+            "GMAIL_CLIENT_ID": "fake-client-id",
+            "GMAIL_CLIENT_SECRET": "fake-client-secret",
+            "GMAIL_REFRESH_TOKEN": "fake-refresh-token",
+            "GMAIL_RECIPIENT": self.recipient,
+        }
 
     def write_report(self, filename, body="Relatório de teste"):
         (self.root / filename).write_text(body, encoding="utf-8")
 
-    def make_smtp(self):
-        server = Mock()
-        context_manager = Mock()
-        context_manager.__enter__ = Mock(return_value=server)
-        context_manager.__exit__ = Mock(return_value=False)
-        factory = Mock(return_value=context_manager)
-        return factory, server
+    @staticmethod
+    def response(value):
+        return FakeResponse(json.dumps(value).encode("utf-8"))
 
-    def test_success_uses_verified_ssl_and_sends_to_own_address_only(self):
-        # Texto que parece cabeçalho/destinatário continua sendo apenas conteúdo.
+    def test_success_sends_valid_mime_to_fixed_recipient_via_https(self):
         hostile_body = "Resumo\nTo: attacker@example.invalid\nBcc: attacker@example.invalid\n\nTexto"
         self.write_report("resposta-issue.md", hostile_body)
-        factory, server = self.make_smtp()
+        with patch.object(sender, "_open_https", side_effect=[
+            self.response({"access_token": "simulated-bearer", "token_type": "Bearer", "scope": sender.SEND_SCOPE}),
+            self.response({"id": "simulated-message-id"}),
+        ]) as transport:
+            sender.send_report("duvida", environ=self.env, base_dir=self.root)
 
-        sender.send_report("duvida", environ=self.env, smtp_factory=factory, base_dir=self.root)
+        self.assertEqual(transport.call_count, 2)
+        token_req, send_req = [call.args[0] for call in transport.call_args_list]
+        self.assertEqual(token_req.full_url, sender.TOKEN_URL)
+        self.assertEqual(token_req.get_method(), "POST")
+        self.assertIn("grant_type=refresh_token", token_req.data.decode("ascii"))
+        self.assertEqual(send_req.full_url, sender.SEND_URL)
+        self.assertEqual(send_req.get_method(), "POST")
+        self.assertEqual(send_req.get_header("Authorization"), "Bearer simulated-bearer")
+        self.assertEqual([call.args[1] for call in transport.call_args_list], [sender.HTTP_TIMEOUT] * 2)
+        envelope = json.loads(send_req.data.decode("utf-8"))
+        mime = message_from_bytes(base64.urlsafe_b64decode(envelope["raw"]))
+        self.assertEqual(mime["To"], self.recipient)
+        self.assertEqual(mime["From"], self.recipient)
+        self.assertEqual(mime["Subject"], "Atualizacao privada")
+        self.assertEqual(mime.get_payload(decode=True).decode("utf-8").rstrip("\n"), hostile_body)
+        # Conteúdo da issue fica dentro do corpo MIME; não cria cabeçalhos extras.
+        self.assertEqual(len(mime.get_all("Bcc", [])), 0)
 
-        factory.assert_called_once()
-        args, kwargs = factory.call_args
-        self.assertEqual(args, ("smtp.gmail.com", 465))
-        self.assertEqual(kwargs["timeout"], sender.SMTP_TIMEOUT)
-        self.assertIsInstance(kwargs["context"], ssl.SSLContext)
-        self.assertTrue(kwargs["context"].check_hostname)
-        self.assertEqual(kwargs["context"].verify_mode, ssl.CERT_REQUIRED)
-        server.login.assert_called_once_with(self.user, "fake-test-secret")
-        message, = server.send_message.call_args.args
-        self.assertIsInstance(message, EmailMessage)
-        self.assertEqual(message["To"], self.user)
-        self.assertEqual(message["From"], self.user)
-        self.assertEqual(message["Subject"], "Atualizacao privada")
-        self.assertEqual(message.get_content(), hostile_body + "\n")
-        server.send_message.assert_called_once_with(
-            message, from_addr=self.user, to_addrs=[self.user]
-        )
+    def test_token_response_without_scope_is_accepted_but_scope_extras_fail_closed(self):
+        self.write_report("revisao-codigo.md")
+        with patch.object(sender, "_open_https", side_effect=[
+            self.response({"access_token": "fake", "token_type": "Bearer"}),
+            self.response({"id": "ok"}),
+        ]):
+            sender.send_report("revisao", environ=self.env, base_dir=self.root)
 
-    def test_each_type_maps_to_fixed_artifact_and_innocuous_subject(self):
-        expected = {
-            "revisao": ("revisao-codigo.md", "Revisao privada"),
-            "visitas": ("relatorio-visitas.json", "Relatorio privado"),
-        }
-        for report_type, (filename, subject) in expected.items():
+        for scope in (
+            "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly",
+            "",
+            [sender.SEND_SCOPE],
+        ):
+            with self.subTest(scope=scope):
+                with patch.object(sender, "_open_https", return_value=self.response({
+                    "access_token": "fake", "scope": scope,
+                })) as transport:
+                    with self.assertRaises(sender.DeliveryError):
+                        sender.send_report("revisao", environ=self.env, base_dir=self.root)
+                    self.assertEqual(transport.call_count, 1)
+
+    def test_report_types_map_to_fixed_files_and_subjects(self):
+        for report_type, (filename, subject) in sender.REPORTS.items():
             with self.subTest(report_type=report_type):
                 self.write_report(filename, "conteudo")
-                factory, server = self.make_smtp()
-                sender.send_report(
-                    report_type, environ=self.env, smtp_factory=factory, base_dir=self.root
-                )
-                sent_message = server.send_message.call_args.args[0]
-                self.assertEqual(sent_message["Subject"], subject)
-                self.assertEqual(sent_message.get_content(), "conteudo\n")
-                self.assertEqual(server.send_message.call_args.kwargs["to_addrs"], [self.user])
+                with patch.object(sender, "_open_https", side_effect=[
+                    self.response({"access_token": "fake"}), self.response({"id": "ok"}),
+                ]) as transport:
+                    sender.send_report(report_type, environ=self.env, base_dir=self.root)
+                api_req = transport.call_args_list[1].args[0]
+                mime = message_from_bytes(base64.urlsafe_b64decode(json.loads(api_req.data)["raw"]))
+                self.assertEqual(mime["Subject"], subject)
+                self.assertEqual(mime["To"], self.recipient)
+                self.assertEqual(mime.get_payload(decode=True).decode("utf-8").strip(), "conteudo")
 
-    def test_smtp_exception_is_sanitized(self):
-        self.write_report("revisao-codigo.md")
-        factory, server = self.make_smtp()
-        server.login.side_effect = RuntimeError("private-address-and-secret-detail")
+    def test_missing_each_configuration_value_fails_before_network(self):
+        for missing in self.env:
+            env = dict(self.env)
+            del env[missing]
+            with self.subTest(missing=missing):
+                with patch.object(sender, "_open_https") as transport:
+                    with self.assertRaisesRegex(sender.DeliveryError, "Configuração Gmail incompleta"):
+                        sender.send_report("duvida", environ=env, base_dir=self.root)
+                    transport.assert_not_called()
 
-        with self.assertRaises(sender.DeliveryError) as caught:
-            sender.send_report("revisao", environ=self.env, smtp_factory=factory, base_dir=self.root)
+    def test_invalid_injected_recipient_fails_before_network(self):
+        self.write_report("resposta-issue.md")
+        for address in ("owner@example.test\r\nBcc: bad@invalid.test", "x" * 300, "not-an-address"):
+            with self.subTest(address=address):
+                env = dict(self.env, GMAIL_RECIPIENT=address)
+                with patch.object(sender, "_open_https") as transport:
+                    with self.assertRaisesRegex(sender.DeliveryError, "Destinatário Gmail inválido"):
+                        sender.send_report("duvida", environ=env, base_dir=self.root)
+                    transport.assert_not_called()
 
-        self.assertEqual(str(caught.exception), "Falha segura no envio do relatório.")
-        self.assertNotIn("private-address-and-secret-detail", str(caught.exception))
+    def test_token_and_service_exceptions_are_sanitized(self):
+        self.write_report("relatorio-visitas.json")
+        # A exceção pode conter URL, corpo, endereço ou token.
+        for failure in (RuntimeError("private-refresh-token-and-body"),):
+            with patch.object(sender, "_open_https", side_effect=failure):
+                with self.assertRaises(sender.DeliveryError) as caught:
+                    sender.send_report("visitas", environ=self.env, base_dir=self.root)
+                self.assertEqual(str(caught.exception), "Falha segura no envio do relatório.")
+                self.assertNotIn("private-refresh-token-and-body", str(caught.exception))
 
-    def test_file_exception_is_sanitized(self):
-        factory, _ = self.make_smtp()
-        with self.assertRaisesRegex(sender.DeliveryError, "Não foi possível ler o relatório"):
-            sender.send_report("duvida", environ=self.env, smtp_factory=factory, base_dir=self.root)
-        factory.assert_not_called()
+        with patch.object(sender, "_open_https", side_effect=[
+            self.response({"access_token": "private-token"}),
+            RuntimeError("private body and private-token"),
+        ]):
+            with self.assertRaisesRegex(sender.DeliveryError, "Falha segura") as caught:
+                sender.send_report("visitas", environ=self.env, base_dir=self.root)
+            self.assertNotIn("private-token", str(caught.exception))
+
+    def test_malformed_token_response_extra_scope_and_missing_message_id_fail(self):
+        self.write_report("resposta-issue.md")
+        invalid_responses = [
+            self.response({"access_token": ""}),
+            self.response({"access_token": "fake", "token_type": "Basic"}),
+            FakeResponse(b"not-json"),
+        ]
+        for response in invalid_responses:
+            with self.subTest(response=response):
+                with patch.object(sender, "_open_https", return_value=response):
+                    with self.assertRaises(sender.DeliveryError):
+                        sender.send_report("duvida", environ=self.env, base_dir=self.root)
+
+        with patch.object(sender, "_open_https", side_effect=[
+            self.response({"access_token": "fake"}), self.response({"id": ""}),
+        ]):
+            with self.assertRaises(sender.DeliveryError):
+                sender.send_report("duvida", environ=self.env, base_dir=self.root)
+
+    def test_file_exception_is_sanitized_before_network(self):
+        with patch.object(sender, "_open_https") as transport:
+            with self.assertRaisesRegex(sender.DeliveryError, "Não foi possível ler o relatório"):
+                sender.send_report("duvida", environ=self.env, base_dir=self.root)
+            transport.assert_not_called()
 
     def test_unknown_type_fails_before_network(self):
-        factory, _ = self.make_smtp()
-        with self.assertRaisesRegex(ValueError, "Tipo de relatório inválido"):
-            sender.send_report("desconhecido", environ=self.env, smtp_factory=factory, base_dir=self.root)
-        factory.assert_not_called()
-
-    def test_missing_each_secret_fails_before_network(self):
-        factory, _ = self.make_smtp()
-        for env in (
-            {"GMAIL_SENHA_APP": "fake-test-secret"},
-            {"GMAIL_USUARIO": self.user},
-            {},
-        ):
-            with self.subTest(env=tuple(env)):
-                with self.assertRaisesRegex(sender.DeliveryError, "Credenciais Gmail ausentes"):
-                    sender.send_report("duvida", environ=env, smtp_factory=factory, base_dir=self.root)
-        factory.assert_not_called()
-
-    def test_invalid_injected_address_fails_before_network(self):
-        factory, _ = self.make_smtp()
-        invalid_env = {"GMAIL_USUARIO": "owner@example.test\r\nBcc:bad@invalid.test",
-                       "GMAIL_SENHA_APP": "fake-test-secret"}
-        with self.assertRaisesRegex(sender.DeliveryError, "GMAIL_USUARIO inválido"):
-            sender.send_report("duvida", environ=invalid_env, smtp_factory=factory, base_dir=self.root)
-        factory.assert_not_called()
+        with patch.object(sender, "_open_https") as transport:
+            with self.assertRaisesRegex(ValueError, "Tipo de relatório inválido"):
+                sender.send_report("desconhecido", environ=self.env, base_dir=self.root)
+            transport.assert_not_called()
 
 
 if __name__ == "__main__":
