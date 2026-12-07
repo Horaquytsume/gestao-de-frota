@@ -1,19 +1,17 @@
-# Assistente automático — primeiro teste
+# Assistente automático — opção gratuita em preparação
 
-Projeto destinado a Horaquytsume/gestao-de-frota. Ele não modifica o código do projeto automaticamente nem cria solicitações de alteração. Esta primeira etapa gera recomendações para revisão humana, responde novas questões automaticamente e registra visitas em relatórios. Nenhuma automação estará ativa até a instalação e configuração.
+Esta versão está em um PR rascunho para revisão. Não integre à `main` nem configure segredos até decidir se quer ativá-la. Nenhuma integração real foi testada.
 
-## Instalação
-1. Descompacte o arquivo ZIP. Copie a pasta oculta `.github` e seu conteúdo para a raiz do repositório sem apagar arquivos já existentes. Confira previamente se algum caminho já existe e, se existir, não o substitua sem revisar.
-2. Faça um commit dos arquivos no ramo principal `main`. No GitHub pela interface web, é possível criar cada arquivo usando Add file > Create new file e digitando o caminho completo (inclusive `.github/`); copie o conteúdo correspondente. São sete arquivos na pasta `.github`.
-3. No repositório, vá em Settings > Secrets and variables > Actions > New repository secret. Crie `OPENAI_API_KEY` com sua chave pessoal da API OpenAI. A API tem cobrança própria e requer acesso ao modelo. Não envie a chave em mensagens ou código.
-4. Crie um token pessoal granular do GitHub restrito ao repositório gestao-de-frota com permissão de repositório Administration: Read-only. Crie o segredo `TRAFFIC_TOKEN` com ele. Trate-o como senha, defina expiração e renove quando necessário.
-5. Opcional: em Variables, defina `OPENAI_MODEL` com um modelo da API Responses disponível na sua conta. Se não definido, o código usa `gpt-4.1-mini`.
-6. Na guia Actions, habilite os fluxos, se necessário. Em Assistente - visitas e Assistente - revisão do código, use Run workflow para testar. Abra cada execução e baixe seus relatórios na seção Artifacts.
-7. Para testar respostas, abra uma nova questão de teste. Ela será pública e poderá gerar cobrança da API. As questões existentes não são respondidas automaticamente por esta versão. A resposta é publicada sem aprovação prévia.
+## IA gratuita
+- A IA usa `openrouter/free` na API do OpenRouter e solicita limite de preço zero para entrada, saída e requisição. Não há lista de alternativas pagas. Confira as condições e limites atuais em https://openrouter.ai/docs/cookbook/get-started/free-models-router-playground. A disponibilidade e as cotas podem mudar; se indisponível ou limitada, a chamada falha. O limite ainda não foi verificado com uma conta real.
+- Para usar posteriormente, será preciso criar uma conta e uma chave no OpenRouter e cadastrar `OPENROUTER_API_KEY` em Settings > Secrets and variables > Actions > New repository secret. Não coloque a chave em código nem em mensagens. Verifique também limites de gastos e a configuração da conta. Os testes simulados não precisam de chave.
+- O título e parte do texto das questões, ou até 70 mil caracteres de arquivos de código elegíveis, são enviados ao OpenRouter e aos provedores dos modelos. Confira suas políticas de privacidade e retenção; não envie dados sensíveis. O roteador pode escolher modelos diferentes, com qualidade variável.
 
-## O que acontece automaticamente
-- Visitas: uma consulta diária, às 09:15 UTC, com visualizações, visitantes únicos dos últimos 14 dias e dados diários. Cada execução guarda uma cópia como artefato por até 90 dias, não é um banco de dados permanente. Baixe os relatórios se quiser preservá-los. Não some visitantes únicos diários para obter visitantes únicos de um período.
-- Dúvidas: questões recém-abertas por usuários não identificados como bots recebem uma resposta de IA. Não responde comentários posteriores. Pessoas podem criar questões e provocar chamadas pagas; monitore uso, defina limites financeiros no provedor e desative o fluxo se houver abuso. A IA pode errar e instruções maliciosas podem influenciá-la.
-- Revisão: uma vez por semana, até 70 mil caracteres de arquivos de código elegíveis são enviados à API, que gera um relatório. Não roda testes, não altera arquivos e não abre solicitações de alteração. Não é revisão completa de todo o projeto.
+## Antes de qualquer ativação
+- **Atenção:** se este PR for integrado e o workflow de dúvidas estiver habilitado e configurado, novas issues de usuários não identificados como bots podem receber respostas públicas sem aprovação prévia. O conteúdo de terceiros pode influenciar a IA. Não responde comentários posteriores. Decida explicitamente se quer esse comportamento.
+- A revisão está programada para segundas às 09:30 UTC e também pode ser executada manualmente; gera um artefato por até 90 dias, sem executar testes ou alterar o projeto. Visitas são consultadas diariamente às 09:15 UTC, e o relatório também fica em artefato por até 90 dias. Agendamentos podem atrasar.
+- Para visitas, será necessário um token granular limitado ao repositório, com permissão Administration: Read-only, cadastrado como `TRAFFIC_TOKEN`. Nunca o compartilhe em mensagens ou código. Dados de visitantes únicos por dia não devem ser somados para obter visitantes únicos no período.
+- Verifique as permissões, limites, privacidade, custos eventualmente associados ao GitHub e os comportamentos automáticos antes de integrar. Teste primeiro apenas com dados fictícios e revisão humana. Não confunda testes simulados com integração real.
 
-Os dados de questões e trechos de código são enviados ao provedor da IA; não use com informações que não deseje compartilhar. Os relatórios seguem as permissões do GitHub Actions. Agendamentos podem atrasar. O pacote foi preparado localmente, mas não foi testado online com suas credenciais ou instalado no GitHub.
+## Testes locais sem rede
+Execute `python -m unittest discover -s .github/assistente -p 'test_*.py'`. As chamadas são simuladas; os testes não validam conta, cotas, provedor ou Actions reais.

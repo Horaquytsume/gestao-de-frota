@@ -13,8 +13,12 @@ def request_json(url, token, payload=None):
         raise RuntimeError('Falha na API: HTTP ' + str(exc.code)) from None
 
 def perguntar(instrucoes, entrada):
-    modelo = os.environ.get('OPENAI_MODEL') or 'gpt-4.1-mini'
-    data = request_json('https://api.openai.com/v1/responses', os.environ.get('OPENAI_API_KEY'), {'model': modelo, 'instructions': instrucoes, 'input': entrada, 'max_output_tokens': 1500, 'store': False})
+    # Somente o roteador gratuito. Nenhum modelo pago é usado como alternativa.
+    data = request_json('https://openrouter.ai/api/v1/responses', os.environ.get('OPENROUTER_API_KEY'), {
+        'model': 'openrouter/free', 'instructions': instrucoes, 'input': entrada,
+        'max_output_tokens': 1500,
+        'provider': {'max_price': {'prompt': 0, 'completion': 0, 'request': 0}},
+    })
     if data.get('status') != 'completed':
         raise RuntimeError('Resposta da IA incompleta ou indisponível: ' + str(data.get('status')))
     textos = [c.get('text','') for item in data.get('output',[]) if item.get('type') == 'message' for c in item.get('content',[]) if c.get('type') == 'output_text']
