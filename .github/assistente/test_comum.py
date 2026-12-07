@@ -64,9 +64,10 @@ class TestOpenRouterGratuito(unittest.TestCase):
             anterior = os.getcwd()
             try:
                 os.chdir(pasta)
-                with patch.dict(os.environ, {'GITHUB_EVENT_PATH': str(evento)}, clear=True), patch.object(comum, 'perguntar', return_value='Resposta fictícia'), patch('urllib.request.urlopen', side_effect=AssertionError('Rede proibida')):
+                with patch.dict(os.environ, {'GITHUB_EVENT_PATH': str(evento), 'GITHUB_REPOSITORY': 'exemplo/frota'}, clear=True), patch.object(comum, 'perguntar', return_value='Resposta fictícia'), patch('urllib.request.urlopen', side_effect=AssertionError('Rede proibida')):
                     runpy.run_path(str(ROOT / 'ajuda.py'))
                     rascunho = pasta / 'resposta-issue.md'
+                    self.assertIn('https://github.com/exemplo/frota/issues/8', rascunho.read_text(encoding='utf-8'))
                     self.assertIn('Resposta fictícia', rascunho.read_text(encoding='utf-8'))
                     with self.assertRaises(FileExistsError):
                         runpy.run_path(str(ROOT / 'ajuda.py'))
@@ -74,13 +75,14 @@ class TestOpenRouterGratuito(unittest.TestCase):
             finally:
                 os.chdir(anterior)
 
-    def test_workflow_nao_publica_nem_gere_respostas(self):
+    def test_workflow_envia_proposta_sem_publicacao(self):
         fluxo = (ROOT.parent / 'workflows' / 'assistente-ajuda.yml').read_text(encoding='utf-8')
         self.assertNotIn('issues: write', fluxo)
-        self.assertNotIn('types: [opened]', fluxo)
         self.assertNotIn('GH_TOKEN', fluxo)
         self.assertNotIn('upload-artifact', fluxo)
-        self.assertIn('if: ${{ false }}', fluxo)
+        self.assertIn('types: [opened]', fluxo)
+        self.assertIn('enviar_email.py duvida', fluxo)
+        self.assertIn('persist-credentials: false', fluxo)
 
     def test_timeout_ou_json_invalido_falham_sem_nova_chamada(self):
         for erro in (TimeoutError('simulado'), json.JSONDecodeError('invalido', '', 0)):
