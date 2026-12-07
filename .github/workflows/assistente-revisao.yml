@@ -1,0 +1,28 @@
+name: Assistente - revisão do código
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: assistente-revisao
+  cancel-in-progress: false
+jobs:
+  revisar:
+    if: ${{ github.actor == 'Horaquytsume' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Analisar projeto
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: python .github/assistente/revisao.py
+      - name: Enviar revisão por Gmail
+        env:
+          GMAIL_CLIENT_ID: ${{ secrets.GMAIL_CLIENT_ID }}
+          GMAIL_CLIENT_SECRET: ${{ secrets.GMAIL_CLIENT_SECRET }}
+          GMAIL_REFRESH_TOKEN: ${{ secrets.GMAIL_REFRESH_TOKEN }}
+          GMAIL_RECIPIENT: ${{ secrets.GMAIL_RECIPIENT }}
+        run: python .github/assistente/enviar_email.py revisao
