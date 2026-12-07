@@ -1,0 +1,26 @@
+name: Assistente - revisão do código
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 9 * * 1'
+permissions:
+  contents: read
+jobs:
+  revisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Analisar projeto
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
+        run: python .github/assistente/revisao.py
+      - name: Guardar recomendações
+        uses: actions/upload-artifact@v4
+        with:
+          name: revisao-codigo-${{ github.run_id }}
+          path: revisao-codigo.md
+          retention-days: 90

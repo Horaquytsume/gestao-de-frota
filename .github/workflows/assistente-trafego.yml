@@ -1,0 +1,25 @@
+name: Assistente - visitas
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '15 9 * * *'
+permissions:
+  contents: read
+jobs:
+  trafego:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Consultar tráfego
+        env:
+          TRAFFIC_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
+        run: python .github/assistente/trafego.py
+      - name: Guardar relatório
+        uses: actions/upload-artifact@v4
+        with:
+          name: relatorio-visitas-${{ github.run_id }}
+          path: relatorio-visitas.json
+          retention-days: 90
