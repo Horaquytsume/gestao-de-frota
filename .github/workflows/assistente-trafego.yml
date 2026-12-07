@@ -1,12 +1,14 @@
 name: Assistente - visitas
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '15 9 * * *'
 permissions:
   contents: read
+concurrency:
+  group: assistente-trafego
+  cancel-in-progress: false
 jobs:
   trafego:
+    if: ${{ github.actor == 'Horaquytsume' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -16,11 +18,11 @@ jobs:
       - name: Consultar tráfego
         env:
           TRAFFIC_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
-        run: python .github/assistente/trafego.py >/dev/null 2>&1
+        run: python .github/assistente/trafego.py
       - name: Enviar relatório privado por Gmail
         env:
           GMAIL_CLIENT_ID: ${{ secrets.GMAIL_CLIENT_ID }}
           GMAIL_CLIENT_SECRET: ${{ secrets.GMAIL_CLIENT_SECRET }}
           GMAIL_REFRESH_TOKEN: ${{ secrets.GMAIL_REFRESH_TOKEN }}
           GMAIL_RECIPIENT: ${{ secrets.GMAIL_RECIPIENT }}
-        run: python .github/assistente/enviar_email.py visitas >/dev/null 2>&1
+        run: python .github/assistente/enviar_email.py visitas
