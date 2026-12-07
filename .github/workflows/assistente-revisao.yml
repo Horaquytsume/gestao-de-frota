@@ -16,10 +16,9 @@ jobs:
       - name: Analisar projeto
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-        run: python .github/assistente/revisao.py
-      - name: Guardar recomendações
-        uses: actions/upload-artifact@v4
-        with:
-          name: revisao-codigo-${{ github.run_id }}
-          path: revisao-codigo.md
-          retention-days: 90
+        run: python .github/assistente/revisao.py >/dev/null 2>&1
+      - name: Enviar revisão por Gmail
+        env:
+          GMAIL_USUARIO: ${{ secrets.GMAIL_USUARIO }}
+          GMAIL_SENHA_APP: ${{ secrets.GMAIL_SENHA_APP }}
+        run: python .github/assistente/enviar_email.py revisao >/dev/null 2>&1

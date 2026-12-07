@@ -1,10 +1,24 @@
-name: Assistente - respostas desativadas
+name: Assistente - dúvidas por e-mail
 on:
-  workflow_dispatch:
-permissions: {}
+  issues:
+    types: [opened]
+permissions:
+  contents: read
 jobs:
-  desativado:
-    if: ${{ false }}
+  responder-privado:
+    if: ${{ github.event.issue.user.type != 'Bot' && !github.event.issue.pull_request }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - run: echo 'Respostas automáticas desativadas.'
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Gerar resposta privada
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: python .github/assistente/ajuda.py >/dev/null 2>&1
+      - name: Enviar por Gmail ao responsável
+        env:
+          GMAIL_USUARIO: ${{ secrets.GMAIL_USUARIO }}
+          GMAIL_SENHA_APP: ${{ secrets.GMAIL_SENHA_APP }}
+        run: python .github/assistente/enviar_email.py duvida >/dev/null 2>&1

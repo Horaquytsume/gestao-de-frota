@@ -16,10 +16,9 @@ jobs:
       - name: Consultar tráfego
         env:
           TRAFFIC_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
-        run: python .github/assistente/trafego.py
-      - name: Guardar relatório
-        uses: actions/upload-artifact@v4
-        with:
-          name: relatorio-visitas-${{ github.run_id }}
-          path: relatorio-visitas.json
-          retention-days: 90
+        run: python .github/assistente/trafego.py >/dev/null 2>&1
+      - name: Enviar relatório privado por Gmail
+        env:
+          GMAIL_USUARIO: ${{ secrets.GMAIL_USUARIO }}
+          GMAIL_SENHA_APP: ${{ secrets.GMAIL_SENHA_APP }}
+        run: python .github/assistente/enviar_email.py visitas >/dev/null 2>&1
