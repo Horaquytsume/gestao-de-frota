@@ -10,6 +10,9 @@ def request_json(url, token, payload=None):
         with urllib.request.urlopen(req, timeout=90) as response:
             return json.load(response)
     except urllib.error.HTTPError as exc:
+        # HTTPError também é um response/stream: feche o corpo para liberar
+        # a conexão mesmo quando a API responde com erro.
+        exc.close()
         raise RuntimeError('Falha na API: HTTP ' + str(exc.code)) from None
 
 def perguntar(instrucoes, entrada):
