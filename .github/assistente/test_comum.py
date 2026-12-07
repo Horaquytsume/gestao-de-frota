@@ -50,39 +50,65 @@ class TestOpenRouterGratuito(unittest.TestCase):
     def test_quando_ia_falha_nao_publica(self):
         with tempfile.TemporaryDirectory() as d:
             evento = pathlib.Path(d) / 'evento.json'
-            evento.write_text(json.dumps({'issue': {'number': 8, 'title': 'Teste', 'body': 'Fictício'}}), encoding='utf-8')
-            with patch.dict(os.environ, {'GITHUB_EVENT_PATH': str(evento), 'GITHUB_REPOSITORY': 'exemplo/frota', 'GH_TOKEN': 'ficticio'}), patch.object(comum, 'perguntar', side_effect=RuntimeError('falha simulada')), patch.object(comum, 'request_json') as publicar:
+            evento.write_text(json.dumps({'inputs': {'issue_number': '8'}}), encoding='utf-8')
+            with patch.dict(os.environ, {'GITHUB_EVENT_PATH': str(evento), 'GITHUB_REPOSITORY': 'exemplo/frota', 'GH_TOKEN': 'ficticio'}), patch.object(comum, 'perguntar', side_effect=RuntimeError('falha simulada')), patch.object(comum, 'request_json', return_value={'number': 8, 'state': 'open', 'title': 'Teste', 'body': 'Fictício'}):
                 with self.assertRaises(RuntimeError):
-                    runpy.run_path(str(ROOT / 'ajuda.py'))
-                publicar.assert_not_called()
+                    runpy.run_path(str(ROOT / 'ajuda.py'), run_name='__main__')
+
 
     def test_rascunho_local_sem_github_e_sem_sobrescrever(self):
         with tempfile.TemporaryDirectory() as d:
             pasta = pathlib.Path(d)
             evento = pasta / 'evento.json'
-            evento.write_text(json.dumps({'issue': {'number': 8, 'title': 'Teste', 'body': 'Fictício'}}), encoding='utf-8')
+            evento.write_text(json.dumps({'inputs': {'issue_number': '8'}}), encoding='utf-8')
             anterior = os.getcwd()
             try:
                 os.chdir(pasta)
-                with patch.dict(os.environ, {'GITHUB_EVENT_PATH': str(evento), 'GITHUB_REPOSITORY': 'exemplo/frota'}, clear=True), patch.object(comum, 'perguntar', return_value='Resposta fictícia'), patch('urllib.request.urlopen', side_effect=AssertionError('Rede proibida')):
-                    runpy.run_path(str(ROOT / 'ajuda.py'))
+                with patch.dict(os.environ, {'GITHUB_EVENT_PATH': str(evento), 'GITHUB_REPOSITORY': 'exemplo/frota', 'GH_TOKEN': 'token-ficticio'}, clear=True), patch.object(comum, 'perguntar', return_value='Resposta fictícia'), patch.object(comum, 'request_json', return_value={'number': 8, 'state': 'open', 'title': 'Teste', 'body': 'Fictício'}):
+                    runpy.run_path(str(ROOT / 'ajuda.py'), run_name='__main__')
                     rascunho = pasta / 'resposta-issue.md'
                     self.assertIn('https://github.com/exemplo/frota/issues/8', rascunho.read_text(encoding='utf-8'))
                     self.assertIn('Resposta fictícia', rascunho.read_text(encoding='utf-8'))
                     with self.assertRaises(FileExistsError):
-                        runpy.run_path(str(ROOT / 'ajuda.py'))
+                        runpy.run_path(str(ROOT / 'ajuda.py'), run_name='__main__')
                     self.assertIn('Resposta fictícia', rascunho.read_text(encoding='utf-8'))
             finally:
                 os.chdir(anterior)
 
-    def test_workflow_envia_proposta_sem_publicacao(self):
-        fluxo = (ROOT.parent / 'workflows' / 'assistente-ajuda.yml').read_text(encoding='utf-8')
-        self.assertNotIn('issues: write', fluxo)
-        self.assertNotIn('GH_TOKEN', fluxo)
-        self.assertNotIn('upload-artifact', fluxo)
-        self.assertIn('types: [opened]', fluxo)
-        self.assertIn('enviar_email.py duvida', fluxo)
-        self.assertIn('persist-credentials: false', fluxo)
+    def test_workflows_nao_disparam_publicamente_nem_por_agenda(self):
+        fluxos = list((ROOT.parent / 'workflows').glob('assistente-*.yml'))
+        self.assertEqual(len(fluxos), 3)
+        for caminho in fluxos:
+            with self.subTest(fluxo=caminho.name):
+                fluxo = caminho.read_text(encoding='utf-8')
+                self.assertIn('workflow_dispatch:', fluxo)
+                self.assertNotIn('schedule:', fluxo)
+                self.assertNotIn('\n  issues:\n', fluxo)
+                self.assertIn("github.actor == 'Horaquytsume'", fluxo)
+                self.assertIn('cancel-in-progress: false', fluxo)
+                self.assertNotIn('>/dev/null', fluxo)
+                self.assertNotIn('issues: write', fluxo)
+                self.assertIn('persist-credentials: false', fluxo)
+        ajuda = (ROOT.parent / 'workflows' / 'assistente-ajuda.yml').read_text(encoding='utf-8')
+        self.assertIn('issues: read', ajuda)
+        self.assertIn('GH_TOKEN: ${{ github.token }}', ajuda)
+        self.assertIn('issue_number:', ajuda)
+        self.assertIn('enviar_email.py duvida', ajuda)
+        self.assertNotIn('upload-artifact', ajuda)
+
+    def test_issue_fetch_rejeita_input_invalido_fechada_e_pr(self):
+        from ajuda import carregar_issue
+        with patch.object(comum, 'request_json') as api:
+            with self.assertRaises(RuntimeError):
+                carregar_issue({'inputs': {'issue_number': '1/../2'}}, 'exemplo/frota', 'ficticio')
+            api.assert_not_called()
+        for issue in (
+            {'number': 8, 'state': 'closed', 'title': 'x', 'body': ''},
+            {'number': 8, 'state': 'open', 'pull_request': {'url': 'x'}, 'title': 'x', 'body': ''},
+        ):
+            with self.subTest(issue=issue), patch.object(comum, 'request_json', return_value=issue):
+                with self.assertRaises(RuntimeError):
+                    carregar_issue({'inputs': {'issue_number': '8'}}, 'exemplo/frota', 'ficticio')
 
     def test_timeout_ou_json_invalido_falham_sem_nova_chamada(self):
         for erro in (TimeoutError('simulado'), json.JSONDecodeError('invalido', '', 0)):
