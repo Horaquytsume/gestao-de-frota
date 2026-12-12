@@ -8,10 +8,10 @@ Aplicação React para acompanhar abastecimentos, consumo de combustível e manu
 
 - Cadastro de quilometragem, distância rodada e litros abastecidos.
 - Cálculo do consumo médio em km/L.
-- Histórico dos cinco abastecimentos mais recentes.
+- Exibição do histórico completo de abastecimentos.
 - Status de manutenção calculado a partir da quilometragem da última troca informada.
 - Validação para impedir hodômetro regressivo e valores inválidos.
-- Armazenamento local com tratamento de dados inválidos.
+- Armazenamento local com tratamento de dados inválidos e proteção de gravação em caso de falha de leitura.
 
 ## Executar localmente
 
